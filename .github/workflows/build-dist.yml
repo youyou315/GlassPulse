@@ -1,0 +1,85 @@
+# 把构建产物(只有 index.html + assets/)追加提交到 dist 分支，供 CF-Server-Monitor 主题商店使用。
+# - 追加提交、保留每次构建的历史，不使用 force push
+# - dist 分支的提交说明沿用触发本次构建的源码提交说明；手动触发时取当前 HEAD 的提交说明
+# - 商店主题由 Worker 同源反代，所以这里【不注入】API_BASE，也不读取任何 Secrets
+name: Build dist branch
+
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-dist
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      - name: Build (store build, same-origin API)
+        env:
+          API_BASE: ''   # 显式清空：即使仓库里配置了同名变量，也不会写进公开的 dist 分支
+        run: npm run build
+
+      - name: Guard - 产物只能是 index.html + assets/，且不含后端地址
+        run: |
+          set -e
+          [ -f dist/index.html ] && [ -d dist/assets ] || { echo "缺少 index.html 或 assets/"; exit 1; }
+          extra=$(ls -A dist | grep -vx -e index.html -e assets || true)
+          [ -z "$extra" ] || { echo "dist 根目录出现多余文件: $extra"; exit 1; }
+          if grep -q 'name="apiBase"' dist/index.html; then echo "dist 中包含 apiBase meta，拒绝发布"; exit 1; fi
+          if grep -rEq 'workers\.dev|\.pages\.dev' dist; then echo "dist 中包含 Cloudflare 域名，拒绝发布"; exit 1; fi
+
+      - name: Read source commit message
+        id: msg
+        run: |
+          {
+            echo 'subject<<__CFSM_EOF__'
+            git log -1 --pretty=%s
+            echo '__CFSM_EOF__'
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Prepare dist branch
+        run: |
+          set -e
+          git fetch origin dist || true
+          if git show-ref --verify --quiet refs/remotes/origin/dist; then
+            git worktree add ../dist-branch -B dist origin/dist
+          else
+            git worktree add --detach ../dist-branch
+            git -C ../dist-branch checkout --orphan dist
+            git -C ../dist-branch rm -rf --quiet . || true
+          fi
+
+      - name: Sync build output
+        run: |
+          set -e
+          find ../dist-branch -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +
+          cp -a dist/. ../dist-branch/
+
+      - name: Commit and push (append, no force)
+        working-directory: ../dist-branch
+        env:
+          SUBJECT: ${{ steps.msg.outputs.subject }}
+        run: |
+          set -e
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then echo "dist 没有变化，跳过提交"; exit 0; fi
+          git commit -m "$SUBJECT"
+          git push origin HEAD:dist
