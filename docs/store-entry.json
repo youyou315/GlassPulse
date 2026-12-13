@@ -1,0 +1,13 @@
+{
+  "id": "glasspulse",
+  "title": "GlassPulse",
+  "cover": "https://raw.githubusercontent.com/youyou315/GlassPulse/main/docs/cover.png",
+  "tags": ["Glass", "Light", "Vue"],
+  "description": {
+    "zh-CN": "浅色 Liquid Glass 风格主题：服务器概况、在线/高负载/收藏筛选、三网延迟与丢包趋势、磁盘 IO 与完整历史图表。",
+    "en": "A light Liquid Glass theme: fleet overview, online / high-load / favorites filters, carrier latency & packet-loss trends, disk I/O and full history charts."
+  },
+  "url": "https://github.com/youyou315/GlassPulse",
+  "branch": "dist",
+  "author": "youyou315"
+}
